@@ -1,7 +1,10 @@
 import axios from 'axios';
 
+// Жестко прописываем адрес бэкенда на Railway
+const API_URL = 'https://bug-tracker-api-production-44f7d32d.up.railway.app';
+
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:3000',
+  baseURL: API_URL,
 });
 
 api.interceptors.request.use((config) => {
