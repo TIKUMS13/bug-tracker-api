@@ -1,6 +1,9 @@
 import { useState } from 'react';
 import axios from 'axios';
 
+// Жестко прописываем адрес бэкенда на Railway
+const API_URL = 'https://bug-tracker-api-production-44f7d32d.up.railway.app';
+
 function Login({ onLogin }) {
   const [isRegister, setIsRegister] = useState(false);
   const [email, setEmail] = useState('');
@@ -15,8 +18,8 @@ function Login({ onLogin }) {
 
     try {
       const url = isRegister 
-        ? 'http://localhost:3000/auth/register' 
-        : 'http://localhost:3000/auth/login';
+        ? `${API_URL}/auth/register` 
+        : `${API_URL}/auth/login`;
       
       const response = await axios.post(url, { email, password });
       
