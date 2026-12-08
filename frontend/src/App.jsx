@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import BugList from './components/BugList';
 import Login from './components/Login';
+import AdminPanel from './components/AdminPanel';
 import './App.css';
 
 function App() {
@@ -8,6 +9,7 @@ function App() {
     const savedUser = localStorage.getItem('user');
     return savedUser ? JSON.parse(savedUser) : null;
   });
+  const [isAdminPanelOpen, setIsAdminPanelOpen] = useState(false);
 
   const handleLogin = (userData) => {
     setUser(userData);
@@ -30,10 +32,24 @@ function App() {
   return (
     <div className="app">
       <div className="user-header">
-        <span>👤 {user.email} ({user.role})</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+          <span>👤 {user.email} ({user.role})</span>
+          {user.role === 'admin' && (
+            <button 
+              onClick={() => setIsAdminPanelOpen(true)}
+              style={{ background: '#f39c12', color: 'white', border: 'none', padding: '6px 12px', borderRadius: '6px', cursor: 'pointer', fontSize: '13px' }}
+            >
+              👑 Панель админа
+            </button>
+          )}
+        </div>
         <button onClick={handleLogout} className="btn-logout">Выйти</button>
       </div>
       <BugList user={user} />
+
+      {isAdminPanelOpen && (
+        <AdminPanel onClose={() => setIsAdminPanelOpen(false)} />
+      )}
     </div>
   );
 }

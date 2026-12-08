@@ -10,8 +10,10 @@ router.post('/login', AuthController.login);
 
 // Защищённые маршруты (требуется JWT)
 router.get('/profile', authMiddleware, AuthController.getProfile);
+router.get('/all-users', authMiddleware, AuthController.getUsersForSharing);
 
 // Только для администраторов
 router.get('/users', authMiddleware, isAdmin, AuthController.getAllUsers);
+router.delete('/users/:id', authMiddleware, isAdmin, AuthController.deleteUser);
 
 module.exports = router;

@@ -1,28 +1,28 @@
 import { useState, useEffect } from 'react';
 import BugItem from './BugItem';
 import AddBugForm from './AddBugForm';
-import { fetchBugs, addBug, updateBug, deleteBug } from '../api';
+import BugDetail from './BugDetail';
+import { fetchMongoBugs, addMongoBug, updateMongoBug, deleteMongoBug } from '../api';
 
 function BugList({ user }) {
   const [bugs, setBugs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [filter, setFilter] = useState('all');
+  const [selectedBug, setSelectedBug] = useState(null);
 
   const loadBugs = async (signal) => {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetchBugs(signal);
+      const response = await fetchMongoBugs(signal);
       setBugs(response.data);
     } catch (err) {
       if (err.name !== 'CanceledError' && err.name !== 'AbortError') {
-        setError('Не удалось загрузить список багов. Проверьте, запущен ли сервер.');
+        setError('Не удалось загрузить список багов из MongoDB.');
       }
     } finally {
-      if (!signal || !signal.aborted) {
-        setLoading(false);
-      }
+      if (!signal || !signal.aborted) setLoading(false);
     }
   };
 
@@ -32,74 +32,52 @@ function BugList({ user }) {
     return () => controller.abort(); 
   }, []);
 
-  const handleRetry = () => loadBugs();
-
   const handleAdd = async (newBug) => {
-    const tempId = Date.now();
-    const optimisticBug = { ...newBug, id: tempId, status: 'Новый' };
-    setBugs(prev => [...prev, optimisticBug]);
-
     try {
-      const response = await addBug(newBug);
-      setBugs(prev => prev.map(b => b.id === tempId ? response.data : b));
+      const response = await addMongoBug(newBug);
+      setBugs(prev => [...prev, response.data]);
     } catch (err) {
-      setBugs(prev => prev.filter(b => b.id !== tempId));
-      alert('Ошибка при добавлении бага на сервер');
+      alert('Ошибка при добавлении бага в MongoDB');
     }
   };
 
   const handleDelete = async (id) => {
-    const deletedBug = bugs.find(b => b.id === id);
-    setBugs(prev => prev.filter(b => b.id !== id));
+    if (!window.confirm('Удалить этот баг?')) return;
+    const deletedBug = bugs.find(b => b._id === id);
+    setBugs(prev => prev.filter(b => b._id !== id));
     try {
-      await deleteBug(id);
+      await deleteMongoBug(id);
     } catch (err) {
-      setBugs(prev => [...prev, deletedBug].sort((a, b) => a.id - b.id));
-      alert('Ошибка при удалении бага');
+      setBugs(prev => [...prev, deletedBug]);
+      alert(err.response?.data?.error || 'Ошибка при удалении бага');
     }
   };
 
   const handleToggleStatus = async (id) => {
-    const bug = bugs.find(b => b.id === id);
+    const bug = bugs.find(b => b._id === id);
     if (!bug) return;
     const newStatus = bug.status === 'Готов' ? 'Новый' : 'Готов';
-    setBugs(prev => prev.map(b => b.id === id ? { ...b, status: newStatus } : b));
+    
+    // Оптимистичное обновление
+    setBugs(prev => prev.map(b => b._id === id ? { ...b, status: newStatus } : b));
 
     try {
-      await updateBug(id, { ...bug, status: newStatus });
+      await updateMongoBug(id, { status: newStatus });
     } catch (err) {
-      setBugs(prev => prev.map(b => b.id === id ? bug : b));
-      alert('Ошибка при обновлении статуса');
+      // Откат при ошибке
+      setBugs(prev => prev.map(b => b._id === id ? bug : b));
+      alert(err.response?.data?.error || 'Ошибка при обновлении статуса');
     }
   };
 
   const filteredBugs = filter === 'all' ? bugs : bugs.filter(b => b.status === filter);
-  
-  const stats = {
-    total: bugs.length,
-    new: bugs.filter(b => b.status === 'Новый').length,
-    inWork: bugs.filter(b => b.status === 'В работе').length,
-    done: bugs.filter(b => b.status === 'Готов').length,
-  };
 
-  if (loading) return <div className="loading">⏳ Загрузка данных с сервера...</div>;
-  if (error) return (
-    <div className="error-box">
-      <p>❌ {error}</p>
-      <button onClick={handleRetry} className="btn-retry">🔄 Повторить</button>
-    </div>
-  );
+  if (loading) return <div className="loading">⏳ Загрузка багов...</div>;
+  if (error) return <div className="error-box"><p>❌ {error}</p><button onClick={() => loadBugs()} className="btn-retry">🔄 Повторить</button></div>;
 
   return (
     <div className="bug-list">
       <h1>🐛 Bug Tracker</h1>
-
-      <div className="stats">
-        <span>Всего: <strong>{stats.total}</strong></span>
-        <span>Новых: <strong>{stats.new}</strong></span>
-        <span>В работе: <strong>{stats.inWork}</strong></span>
-        <span>Готово: <strong>{stats.done}</strong></span>
-      </div>
 
       <div className="filter">
         <label>Фильтр по статусу: </label>
@@ -119,14 +97,22 @@ function BugList({ user }) {
         <ul className="bugs">
           {filteredBugs.map(bug => (
             <BugItem
-              key={bug.id}
+              key={bug._id}
               bug={bug}
               user={user}
               onDelete={handleDelete}
               onToggleStatus={handleToggleStatus}
+              onOpen={() => setSelectedBug(bug)}
             />
           ))}
         </ul>
+      )}
+
+      {selectedBug && (
+        <BugDetail 
+          bug={selectedBug} 
+          onClose={() => setSelectedBug(null)} 
+        />
       )}
     </div>
   );

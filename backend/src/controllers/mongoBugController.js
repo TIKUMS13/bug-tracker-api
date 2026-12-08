@@ -1,8 +1,30 @@
+const { getIO } = require('../../config/socket');
 const MongoBug = require('../../mongoModels/MongoBug');
+
+// Функция для проверки email через внешнее API
+const checkEmailViaAPI = async (email) => {
+    try {
+        // Используем публичное API для валидации email
+        const response = await fetch(`https://api.usercheck.com/email/${encodeURIComponent(email)}`, {
+            headers: { 'Accept': 'application/json' }
+        });
+        
+        if (!response.ok) {
+            throw new Error('API недоступен');
+        }
+        
+        const data = await response.json();
+        // Поле disposable = true означает, что почта одноразовая
+        return { isDisposable: data.disposable === true };
+    } catch (error) {
+        console.error('Ошибка при обращении к API проверки email:', error.message);
+        // Если API упал, возвращаем null, чтобы контроллер выдал ошибку 502
+        return null; 
+    }
+};
 
 const MongoBugController = {
 
-    // GET /mongo/bugs — все баги (админ — все, user — свои + где есть доступ)
     getAll: async (req, res, next) => {
         try {
             let filter = {};
@@ -19,7 +41,6 @@ const MongoBugController = {
         } catch (error) { next(error); }
     },
 
-    // GET /mongo/bugs/:id
     getById: async (req, res, next) => {
         try {
             const bug = await MongoBug.findById(req.params.id);
@@ -41,11 +62,19 @@ const MongoBugController = {
         }
     },
 
-    // POST /mongo/bugs — создать баг
     create: async (req, res, next) => {
         try {
-            const { title, description, priority, status, assignee, deadline, tags } = req.body;
+            const { title, description, priority, status, assignee, deadline, tags, sharedWith } = req.body;
             if (!title) return res.status(400).json({ error: 'Поле "title" обязательно' });
+
+            const accessList = [{ email: req.user.email }];
+            if (sharedWith && Array.isArray(sharedWith)) {
+                sharedWith.forEach(email => {
+                    if (email !== req.user.email) {
+                        accessList.push({ email });
+                    }
+                });
+            }
 
             const newBug = await MongoBug.create({
                 title,
@@ -57,7 +86,7 @@ const MongoBugController = {
                 tags: tags || [],
                 ownerId: req.user.id,
                 ownerEmail: req.user.email,
-                sharedWith: [{ email: req.user.email }]
+                sharedWith: accessList
             });
 
             res.status(201).json(newBug);
@@ -71,13 +100,16 @@ const MongoBugController = {
         }
     },
 
-    // PUT /mongo/bugs/:id — обновить (с записью истории по status)
     update: async (req, res, next) => {
         try {
             const bug = await MongoBug.findById(req.params.id);
             if (!bug) return res.status(404).json({ error: 'Баг не найден' });
 
-            const hasAccess = req.user.role === 'admin' || bug.ownerId === req.user.id;
+            const hasAccess =
+                req.user.role === 'admin' ||
+                bug.ownerId === req.user.id ||
+                bug.sharedWith.some(a => a.email === req.user.email);
+
             if (!hasAccess) return res.status(403).json({ error: 'Доступ запрещён' });
 
             if (req.body.status && req.body.status !== bug.status) {
@@ -107,7 +139,6 @@ const MongoBugController = {
         }
     },
 
-    // DELETE /mongo/bugs/:id
     delete: async (req, res, next) => {
         try {
             const bug = await MongoBug.findById(req.params.id);
@@ -125,11 +156,26 @@ const MongoBugController = {
         }
     },
 
-    // POST /mongo/bugs/:id/share — выдать доступ по email
     share: async (req, res, next) => {
         try {
             const { email } = req.body;
             if (!email) return res.status(400).json({ error: 'Поле "email" обязательно' });
+
+            // === ВНЕШНЕЕ API: Проверка на одноразовость ===
+            const checkResult = await checkEmailViaAPI(email);
+            
+            if (checkResult === null) {
+                return res.status(502).json({ 
+                    error: 'Сервис проверки email временно недоступен. Попробуйте позже.' 
+                });
+            }
+            
+            if (checkResult.isDisposable) {
+                return res.status(400).json({ 
+                    error: 'Этот email-адрес является одноразовым. Используйте постоянную почту.' 
+                });
+            }
+            // ===============================================
 
             const bug = await MongoBug.findById(req.params.id);
             if (!bug) return res.status(404).json({ error: 'Баг не найден' });
@@ -152,9 +198,6 @@ const MongoBugController = {
         }
     },
 
-    // ===== Работа с вложенными структурами =====
-
-    // POST /mongo/bugs/:id/comments — добавить комментарий
     addComment: async (req, res, next) => {
         try {
             const { text } = req.body;
@@ -173,6 +216,12 @@ const MongoBugController = {
             bug.comments.push({ author: req.user.email, text });
             await bug.save();
 
+            const savedComment = bug.comments[bug.comments.length - 1];
+            getIO().to(`bug:${req.params.id}`).emit('new-comment', {
+                bugId: req.params.id,
+                comment: savedComment
+            });
+
             res.status(201).json({ message: 'Комментарий добавлен', comments: bug.comments });
         } catch (error) {
             if (error.name === 'CastError') return res.status(400).json({ error: 'Некорректный ID' });
@@ -180,7 +229,6 @@ const MongoBugController = {
         }
     },
 
-    // DELETE /mongo/bugs/:id/comments/:commentId — удалить комментарий
     deleteComment: async (req, res, next) => {
         try {
             const bug = await MongoBug.findById(req.params.id);

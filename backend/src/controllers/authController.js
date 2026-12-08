@@ -2,6 +2,28 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { User } = require('../../models');
 
+// Функция для проверки email через внешнее API
+const checkEmailViaAPI = async (email) => {
+    try {
+        // Используем публичное API для валидации email (usercheck.com)
+        const response = await fetch(`https://api.usercheck.com/email/${encodeURIComponent(email)}`, {
+            headers: { 'Accept': 'application/json' }
+        });
+        
+        if (!response.ok) {
+            throw new Error('API недоступен или вернул ошибку');
+        }
+        
+        const data = await response.json();
+        // Поле disposable = true означает, что почта одноразовая
+        return { isDisposable: data.disposable === true };
+    } catch (error) {
+        console.error('Ошибка при обращении к API проверки email:', error.message);
+        // Если API упал, возвращаем null, чтобы контроллер выдал ошибку 502
+        return null; 
+    }
+};
+
 // Генерация JWT
 const generateToken = (user) => {
     return jwt.sign(
@@ -12,12 +34,11 @@ const generateToken = (user) => {
 };
 
 const AuthController = {
-    // POST /auth/register - регистрация
+    // POST /auth/register - регистрация с проверкой email
     register: async (req, res, next) => {
         try {
             const { email, password } = req.body;
 
-            // Валидация
             if (!email || !password) {
                 return res.status(400).json({ error: 'Email и пароль обязательны' });
             }
@@ -26,23 +47,35 @@ const AuthController = {
                 return res.status(400).json({ error: 'Пароль должен быть минимум 6 символов' });
             }
 
-            // Проверка, что email не занят
+            // === ВНЕШНЕЕ API: Проверка на одноразовость при регистрации ===
+            const checkResult = await checkEmailViaAPI(email);
+            
+            if (checkResult === null) {
+                return res.status(502).json({ 
+                    error: 'Сервис проверки email временно недоступен. Попробуйте позже.' 
+                });
+            }
+            
+            if (checkResult.isDisposable) {
+                return res.status(400).json({ 
+                    error: 'Регистрация с одноразовых почт запрещена. Используйте постоянный email.' 
+                });
+            }
+            // ==============================================================
+
             const existingUser = await User.findOne({ where: { email } });
             if (existingUser) {
                 return res.status(409).json({ error: 'Пользователь с таким email уже существует' });
             }
 
-            // Хеширование пароля
             const passwordHash = await bcrypt.hash(password, 10);
 
-            // Создание пользователя
             const user = await User.create({
                 email,
                 passwordHash,
                 role: 'user'
             });
 
-            // Генерация токена
             const token = generateToken(user);
 
             res.status(201).json({
@@ -70,19 +103,16 @@ const AuthController = {
                 return res.status(400).json({ error: 'Email и пароль обязательны' });
             }
 
-            // Поиск пользователя
             const user = await User.findOne({ where: { email } });
             if (!user) {
                 return res.status(401).json({ error: 'Неверный email или пароль' });
             }
 
-            // Проверка пароля
             const isValidPassword = await bcrypt.compare(password, user.passwordHash);
             if (!isValidPassword) {
                 return res.status(401).json({ error: 'Неверный email или пароль' });
             }
 
-            // Генерация токена
             const token = generateToken(user);
 
             res.json({
@@ -95,7 +125,7 @@ const AuthController = {
         }
     },
 
-    // GET /auth/profile - данные текущего пользователя (защищённый)
+    // GET /auth/profile - данные текущего пользователя
     getProfile: async (req, res, next) => {
         try {
             const user = await User.findByPk(req.user.id);
@@ -116,6 +146,41 @@ const AuthController = {
                 order: [['id', 'ASC']]
             });
             res.json(users);
+        } catch (error) {
+            next(error);
+        }
+    },
+
+    // GET /auth/all-users - для формы шаринга
+    getUsersForSharing: async (req, res, next) => {
+        try {
+            const users = await User.findAll({
+                attributes: ['id', 'email'],
+                order: [['email', 'ASC']]
+            });
+            const filteredUsers = users.filter(u => u.email !== req.user.email);
+            res.json(filteredUsers);
+        } catch (error) {
+            next(error);
+        }
+    },
+
+    // DELETE /auth/users/:id - удаление пользователя (только admin)
+    deleteUser: async (req, res, next) => {
+        try {
+            const { id } = req.params;
+            
+            if (Number(id) === Number(req.user.id)) {
+                return res.status(400).json({ error: 'Вы не можете удалить свой собственный аккаунт' });
+            }
+
+            const user = await User.findByPk(id);
+            if (!user) {
+                return res.status(404).json({ error: 'Пользователь не найден' });
+            }
+
+            await user.destroy();
+            res.status(204).send();
         } catch (error) {
             next(error);
         }

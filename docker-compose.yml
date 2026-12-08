@@ -1,0 +1,75 @@
+services:
+  db:
+    image: postgres:15-alpine
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: 1111
+      POSTGRES_DB: bug_tracker
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - backend-net
+
+  mongo:
+    image: mongo:6
+    ports:
+      - "27018:27017"
+    volumes:
+      - mongodata:/data/db
+    networks:
+      - backend-net
+
+  mongo-express:
+    image: mongo-express
+    ports:
+      - "8081:8081"
+    environment:
+      ME_CONFIG_MONGODB_URL: mongodb://mongo:27017/
+    depends_on:
+      - mongo
+    networks:
+      - backend-net
+
+  backend:
+    build: ./backend
+    ports:
+      - "3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+      mongo:
+        condition: service_started
+    environment:
+      - PORT=3000
+      - DATABASE_URL=postgres://postgres:1111@db:5432/bug_tracker
+      - MONGO_URI=mongodb://mongo:27017/bugtracker
+      - JWT_SECRET=super_secret_key_change_me_in_production_12345
+      - JWT_EXPIRES_IN=1h
+    networks:
+      - backend-net
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - frontend-net
+
+volumes:
+  pgdata:
+  mongodata:
+
+networks:
+  backend-net:
+    driver: bridge
+  frontend-net:
+    driver: bridge

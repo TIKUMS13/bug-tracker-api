@@ -16,4 +16,4 @@ router.post('/:id/share', MongoBugController.share);
 router.post('/:id/comments', MongoBugController.addComment);
 router.delete('/:id/comments/:commentId', MongoBugController.deleteComment);
 
-module.exports = router;
+module.exports = router; // <-- Только так!
